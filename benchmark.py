@@ -1,138 +1,82 @@
 import random
 import time
+from typing import List
 import matplotlib.pyplot as plt
-from max_heap import Patient, MaxHeapPriorityQueue
+from max_heap import Patient, ERPriorityQueue, NaiveListPriorityQueue, ERSimulator
 
 
-# ==========================================
-# 暴力對照組：未排序陣列 (Naive List)
-# INSERT O(1), EXTRACT-MAX O(n), INCREASE-KEY O(n)
-# ==========================================
-class NaiveListPriorityQueue:
-    def __init__(self):
-        self.items: list[Patient] = []
-
-    def __len__(self) -> int:
-        return len(self.items)
-
-    def insert(self, patient: Patient):
-        self.items.append(patient)
-
-    def extract_max(self) -> Patient | None:
-        if not self.items:
-            return None
-        best_idx = 0
-        for i in range(1, len(self.items)):
-            p1, p2 = self.items[i], self.items[best_idx]
-            if (p1.effective_score > p2.effective_score) or (
-                p1.effective_score == p2.effective_score and p1.arrival_time < p2.arrival_time
-            ):
-                best_idx = i
-        return self.items.pop(best_idx)
-
-    def increase_key(self, patient_id: str, new_score: float):
-        for p in self.items:
-            if p.patient_id == patient_id:
-                p.effective_score = new_score
-                break
-
-
-def generate_synthetic_data(n: int, seed: int = 42) -> list[tuple[str, str, int, float]]:
+def generate_patients(n: int, seed: int = 2026) -> List[Patient]:
     random.seed(seed)
-    data = []
-    current_t = 0
-    for i in range(n):
-        current_t += random.randint(0, 2)
-        severity = float(min(100, max(1, int(random.triangular(10, 100, 35)))))
-        data.append((f"P{i:05d}", f"病患{i}", current_t, severity))
-    return data
+    names = ["陳先生", "林小姐", "張阿嬤", "王弟弟", "李先生", "黃小姐", "吳伯伯", "周同學"]
+    patients = []
+    t = 0
+    for i in range(1, n + 1):
+        t += random.randint(0, 2)
+        sev = round(random.triangular(10, 100, 35), 0)
+        patients.append(Patient(f"P{i:04d}", random.choice(names), t, sev, sev))
+    return patients
 
 
-def simulate(pq_class, patients_data, alpha: float = 0.5, aging_interval: int = 10, service_interval: int = 2) -> dict:
-    pq = pq_class()
-    arrival_idx = 0
-    total = len(patients_data)
-    current_time = 0
-    wait_times = []
-    max_wait_low_sev = 0
+def run_clinical_strategy_comparison():
+    print("=== 1. 臨床策略對照實驗 (n=500 病患)：純嚴重度 vs. 動態加權 ===")
+    dataset = generate_patients(500, seed=99)
 
-    while arrival_idx < total or len(pq) > 0:
-        while arrival_idx < total and patients_data[arrival_idx][2] == current_time:
-            pid, name, arr_t, sev = patients_data[arrival_idx]
-            pq.insert(Patient(pid, name, arr_t, sev, sev))
-            arrival_idx += 1
+    sim_no_aging = ERSimulator(consult_duration=2, aging_interval=5, wait_weight=0.0, trace=False)
+    res_a = sim_no_aging.run(dataset)
 
-        if alpha > 0 and current_time > 0 and current_time % aging_interval == 0 and len(pq) > 0:
-            current_list = list(pq.heap) if hasattr(pq, "heap") else list(pq.items)
-            for p in current_list:
-                wait = current_time - p.arrival_time
-                if wait > 0:
-                    new_score = p.base_severity + alpha * wait
-                    if new_score > p.effective_score:
-                        pq.increase_key(p.patient_id, new_score)
+    sim_with_aging = ERSimulator(consult_duration=2, aging_interval=5, wait_weight=1.5, trace=False)
+    res_b = sim_with_aging.run(dataset)
 
-        if current_time > 0 and current_time % service_interval == 0 and len(pq) > 0:
-            treated = pq.extract_max()
-            wait_time = current_time - treated.arrival_time
-            wait_times.append(wait_time)
-            if treated.base_severity <= 30:
-                max_wait_low_sev = max(max_wait_low_sev, wait_time)
-
-        current_time += 1
-
-    return {
-        "avg_wait": sum(wait_times) / len(wait_times) if wait_times else 0,
-        "max_wait_all": max(wait_times) if wait_times else 0,
-        "max_wait_low_sev": max_wait_low_sev,
-    }
+    print(f"{'策略指標':<26} | {'策略 A (純嚴重度 α=0)':<20} | {'策略 B (動態加權 α=1.5)':<20}")
+    print("-" * 74)
+    print(f"{'全體平均等待時間 (分)':<24} | {res_a['avg_wait']:<22.2f} | {res_b['avg_wait']:<22.2f}")
+    print(f"{'全體最長等待時間 (分)':<24} | {res_a['max_wait_all']:<22} | {res_b['max_wait_all']:<22}")
+    print(f"{'輕症(<=35)平均等待 (分)':<24} | {res_a['avg_wait_low_severity']:<22.2f} | {res_b['avg_wait_low_severity']:<22.2f}")
+    print(f"{'輕症(<=35)最長等待 (分)':<24} | {res_a['max_wait_low_severity']:<22} | {res_b['max_wait_low_severity']:<22}\n")
 
 
-def run_benchmarks():
-    sizes = [100, 500, 1000, 2500, 5000, 8000]
+def run_complexity_benchmark():
+    print("=== 2. 演算法時間複雜度實測 (Max-Heap vs. 暴力法 List) ===")
+    sizes = [200, 500, 1000, 2000, 4000, 6000]
     heap_times = []
     naive_times = []
 
-    print("=== 1. 演算法執行時間實測 (Max-Heap vs Naive List) ===")
-    print(f"{'規模 (n)':<10} | {'Max-Heap (秒)':<15} | {'Naive List (秒)':<15} | {'加速倍數':<10}")
-    print("-" * 58)
-
     for n in sizes:
-        data = generate_synthetic_data(n)
+        data = generate_patients(n, seed=n)
 
         t0 = time.perf_counter()
-        simulate(MaxHeapPriorityQueue, data)
-        t_heap = time.perf_counter() - t0
-        heap_times.append(t_heap)
+        pq = ERPriorityQueue()
+        for p in data:
+            pq.insert(Patient(p.patient_id, p.name, p.arrival_time, p.base_score, p.base_score))
+        for i in range(0, n, 2):
+            pq.increase_key(data[i].patient_id, data[i].base_score + 25.0)
+        while len(pq) > 0:
+            pq.extract_max()
+        heap_times.append((time.perf_counter() - t0) * 1000)
 
         t0 = time.perf_counter()
-        simulate(NaiveListPriorityQueue, data)
-        t_naive = time.perf_counter() - t0
-        naive_times.append(t_naive)
+        naive = NaiveListPriorityQueue()
+        for p in data:
+            naive.insert(Patient(p.patient_id, p.name, p.arrival_time, p.base_score, p.base_score))
+        while naive.items:
+            naive.extract_max()
+        naive_times.append((time.perf_counter() - t0) * 1000)
 
-        speedup = t_naive / t_heap if t_heap > 0 else 0
-        print(f"{n:<10} | {t_heap:<15.5f} | {t_naive:<15.5f} | {speedup:.1f}x")
+        print(f"n = {n:5d} | Max-Heap: {heap_times[-1]:7.2f} ms | Naive List: {naive_times[-1]:8.2f} ms")
 
-    # 繪製複雜度對比折線圖
     plt.figure(figsize=(8, 5))
-    plt.plot(sizes, heap_times, marker="o", linewidth=2, label="Max-Heap PQ - O(n log n)")
-    plt.plot(sizes, naive_times, marker="s", linewidth=2, linestyle="--", label="Naive Unsorted List - O(n^2)")
-    plt.title("ER Triage Simulation: Runtime Comparison by Input Size")
+    plt.plot(sizes, heap_times, "o-", linewidth=2, color="#1f77b4", label="Hand-crafted Max-Heap O(n lg n)")
+    plt.plot(sizes, naive_times, "s--", linewidth=2, color="#d62728", label="Unsorted List (Brute Force) O(n^2)")
+    plt.title("ER Triage Priority Queue Performance: Max-Heap vs. Unsorted List")
     plt.xlabel("Number of Patients (n)")
-    plt.ylabel("Execution Time (seconds)")
+    plt.ylabel("Total Execution Time (ms)")
+    plt.grid(True, linestyle="--", alpha=0.6)
     plt.legend()
-    plt.grid(True, linestyle=":", alpha=0.7)
     plt.tight_layout()
-    plt.savefig("complexity_chart.png", dpi=300)
-    print("\n[已儲存圖表] complexity_chart.png")
-
-    print("\n=== 2. 臨床調度策略比較 (n=2000) ===")
-    test_data = generate_synthetic_data(2000, seed=99)
-    res_pure = simulate(MaxHeapPriorityQueue, test_data, alpha=0.0)
-    res_aging = simulate(MaxHeapPriorityQueue, test_data, alpha=0.5)
-
-    print(f"策略 A - 純嚴重度 (alpha=0.0): 平均等待 = {res_pure['avg_wait']:.2f}, 輕症最長等待 = {res_pure['max_wait_low_sev']}")
-    print(f"策略 B - 動態加權 (alpha=0.5): 平均等待 = {res_aging['avg_wait']:.2f}, 輕症最長等待 = {res_aging['max_wait_low_sev']}")
+    plt.savefig("complexity_comparison.png", dpi=150)
+    print("\n[圖表已儲存] complexity_comparison.png")
 
 
 if __name__ == "__main__":
-    run_benchmarks()
+    run_clinical_strategy_comparison()
+    run_complexity_benchmark()
