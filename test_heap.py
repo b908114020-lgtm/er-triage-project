@@ -1,96 +1,79 @@
 import random
 import heapq
-from max_heap import Patient, MaxHeapPriorityQueue
+import math
+from typing import Dict
+from max_heap import Patient, ERPriorityQueue, ERSimulator
 
 
-def run_edge_case_tests():
-    print("=== 1. 執行邊界情況測試 (Edge Cases) ===")
-    pq = MaxHeapPriorityQueue()
+def run_verification_suite():
+    print("=== 1. 執行邊界情況測試與 heapq 混合操作驗證 ===")
+    pq = ERPriorityQueue()
 
-    # 測試 1：空佇列叫號
-    assert pq.extract_max() is None, "空佇列應該回傳 None"
-    assert pq.is_valid_max_heap()
-    print("[PASS] 測試 1：空佇列 extract_max 安全回傳 None")
+    # Edge Case 1: 空佇列
+    assert pq.extract_max() is None
+    assert pq.is_max_heap()
 
-    # 測試 2：單一病患插入、調升分數與取出
-    p1 = Patient("P01", "測試病患", 0, 50.0, 50.0)
-    pq.insert(p1)
-    assert pq.is_valid_max_heap()
-    pq.increase_key("P01", 80.0)
-    assert pq.peek_max().effective_score == 80.0
+    # Edge Case 2: 單一元素與增分
+    pq.insert(Patient("P01", "測試者", 0, 40.0, 40.0))
+    pq.increase_key("P01", 85.0)
+    assert pq.peek_max().effective_score == 85.0
     assert pq.extract_max().patient_id == "P01"
-    assert len(pq) == 0
-    print("[PASS] 測試 2：單一病患 insert / increase_key / extract_max 正常")
 
-    # 測試 3：所有病患初始分數完全相同（驗證平手時先到先看）
+    # Edge Case 3: 同分 FIFO 順序
     for i in range(5):
-        pq.insert(Patient(f"Same_{i}", f"同分者{i}", arrival_time=i * 2, base_severity=60.0, effective_score=60.0))
-    assert pq.is_valid_max_heap()
-    extracted_order = [pq.extract_max().patient_id for _ in range(5)]
-    assert extracted_order == ["Same_0", "Same_1", "Same_2", "Same_3", "Same_4"]
-    print("[PASS] 測試 3：同分病患依抵達時間先後順序正確取出")
+        pq.insert(Patient(f"S{i}", f"同分{i}", arrival_time=i, base_score=50.0, effective_score=50.0))
+    assert [pq.extract_max().patient_id for _ in range(5)] == ["S0", "S1", "S2", "S3", "S4"]
 
-    # 測試 4：隨機操作與 Python 內建 heapq 交叉驗證
+    # 500 次隨機混合操作 (Insert + Increase-Key + Extract-Max) 對照 Python heapq
     random.seed(42)
+    pq = ERPriorityQueue()
     ref_heap = []
-    for i in range(200):
-        sev = random.randint(1, 100)
-        pq.insert(Patient(f"R_{i}", f"隨機{i}", i, float(sev), float(sev)))
-        heapq.heappush(ref_heap, (-sev, i, f"R_{i}"))
-        assert pq.is_valid_max_heap()
+    latest_score: Dict[str, float] = {}
+    arrival_map: Dict[str, int] = {}
 
-    for _ in range(200):
-        my_top = pq.extract_max().patient_id
-        ref_top = heapq.heappop(ref_heap)[2]
-        assert my_top == ref_top, f"不一致: {my_top} != {ref_top}"
-    print("[PASS] 測試 4：200 筆隨機資料與 heapq 驗證全數一致\n")
+    for step in range(500):
+        op = random.choice(["insert", "insert", "increase", "extract"])
+        if op == "insert" or not latest_score:
+            pid = f"R{step}"
+            sev = float(random.randint(1, 100))
+            pq.insert(Patient(pid, pid, step, sev, sev))
+            latest_score[pid] = sev
+            arrival_map[pid] = step
+            heapq.heappush(ref_heap, (-sev, step, pid))
+        elif op == "increase":
+            pid = random.choice(list(latest_score.keys()))
+            new_sev = latest_score[pid] + random.randint(1, 30)
+            pq.increase_key(pid, new_sev)
+            latest_score[pid] = new_sev
+            heapq.heappush(ref_heap, (-new_sev, arrival_map[pid], pid))
+        elif op == "extract":
+            got = pq.extract_max()
+            while ref_heap:
+                neg_s, arr, pid = heapq.heappop(ref_heap)
+                if pid in latest_score and math.isclose(-neg_s, latest_score[pid]):
+                    del latest_score[pid]
+                    assert got.patient_id == pid
+                    break
+        assert pq.is_max_heap(), f"Step {step} 破壞了 Max-Heap 性質！"
+
+    print("[PASS] 所有邊界測試與 500 次隨機混合操作驗證全數通過！\n")
 
 
-def demo_simulation_trace():
-    print("=== 2. 小規模模擬中介過程展示 (n=10) ===")
-    random.seed(10)
-    patients_data = []
+def demo_trace():
+    print("=== 2. 小規模模擬中介過程追蹤 (n=8, 含內部索引交換路徑) ===")
+    random.seed(7)
+    names = ["陳先生", "林小姐", "張阿嬤", "王弟弟", "李先生", "黃小姐", "吳伯伯", "周同學"]
+    mini_data = []
     t = 0
-    for i in range(1, 11):
+    for i in range(1, 9):
         t += random.randint(0, 2)
-        sev = float(random.choice([20, 35, 50, 70, 90]))
-        patients_data.append((f"P{i:02d}", f"病患{i}", t, sev))
+        sev = float(random.choice([20, 35, 50, 75, 90]))
+        mini_data.append(Patient(f"P{i:02d}", names[i - 1], t, sev, sev))
 
-    pq = MaxHeapPriorityQueue()
-    idx = 0
-    current_time = 0
-    alpha = 1.5
-    aging_interval = 4
-    service_interval = 3
-
-    while idx < len(patients_data) or len(pq) > 0:
-        # 1. 病患抵達 -> INSERT
-        while idx < len(patients_data) and patients_data[idx][2] == current_time:
-            pid, name, arr_t, sev = patients_data[idx]
-            p = Patient(pid, name, arr_t, sev, sev)
-            pq.insert(p)
-            print(f"[t={current_time:02d}] 抵達 {p} -> INSERT | 目前 Heap 頂端: {pq.peek_max()}")
-            idx += 1
-
-        # 2. 定期久候加權 -> INCREASE-KEY
-        if current_time > 0 and current_time % aging_interval == 0 and len(pq) > 0:
-            for p in list(pq.heap):
-                wait = current_time - p.arrival_time
-                if wait > 0:
-                    new_score = p.base_severity + alpha * wait
-                    if new_score > p.effective_score:
-                        pq.increase_key(p.patient_id, new_score)
-            print(f"[t={current_time:02d}] 久候加權觸發 (α={alpha}) -> 更新後頂端: {pq.peek_max()} | 佇列: {pq.heap}")
-
-        # 3. 診間叫號 -> EXTRACT-MAX
-        if current_time > 0 and current_time % service_interval == 0 and len(pq) > 0:
-            treated = pq.extract_max()
-            wait_time = current_time - treated.arrival_time
-            print(f"[t={current_time:02d}] 診間叫號 {treated} (等待 {wait_time} 單位) -> EXTRACT-MAX | 剩餘 {len(pq)} 人")
-
-        current_time += 1
+    demo_sim = ERSimulator(consult_duration=2, aging_interval=3, wait_weight=2.0, trace=True)
+    demo_sim.run(mini_data)
 
 
 if __name__ == "__main__":
-    run_edge_case_tests()
-    demo_simulation_trace()
+    run_verification_suite()
+    demo_trace()
