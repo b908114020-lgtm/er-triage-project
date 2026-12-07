@@ -1,11 +1,11 @@
 import random
 import gradio as gr
-from max_heap import Patient, MaxHeapPriorityQueue
+from max_heap import Patient, ERPriorityQueue
 
 
 def init_state():
     return {
-        "pq": MaxHeapPriorityQueue(),
+        "pq": ERPriorityQueue(),
         "time": 0,
         "counter": 1,
         "logs": [],
@@ -24,12 +24,12 @@ def render_ui(state):
             indent = "    " * depth
             role = "👑 Root (下一位)" if i == 0 else f"Node[{i}]"
             lines.append(
-                f"{indent}└─ {role}: {p.patient_id} {p.name} | 有效分: {p.effective_score:.1f} (初始:{p.base_severity:.0f}, 抵達:t={p.arrival_time})"
+                f"{indent}└─ {role}: {p.patient_id} {p.name} | 有效分: {p.effective_score:.1f} (初始:{p.base_score:.0f}, 抵達:t={p.arrival_time})"
             )
         tree_str = "\n".join(lines)
 
     array_data = [
-        [i, (i - 1) // 2 if i > 0 else "-", p.patient_id, p.name, p.base_severity, round(p.effective_score, 1)]
+        [i, (i - 1) // 2 if i > 0 else "-", p.patient_id, p.name, p.base_score, round(p.effective_score, 1)]
         for i, p in enumerate(pq.heap)
     ]
 
@@ -68,7 +68,7 @@ def step_time(state, alpha):
     if alpha > 0:
         for p in list(state["pq"].heap):
             wait = state["time"] - p.arrival_time
-            new_score = p.base_severity + alpha * wait
+            new_score = p.base_score + alpha * wait
             if new_score > p.effective_score:
                 state["pq"].increase_key(p.patient_id, new_score)
                 updated += 1
@@ -81,7 +81,7 @@ def call_next(state):
     if top:
         wait = state["time"] - top.arrival_time
         state["treated"].insert(
-            0, [top.patient_id, top.name, top.base_severity, round(top.effective_score, 1), top.arrival_time, state["time"], wait]
+            0, [top.patient_id, top.name, top.base_score, round(top.effective_score, 1), top.arrival_time, state["time"], wait]
         )
         state["logs"].insert(
             0, f"[t={state['time']:03d}] 🔴 EXTRACT-MAX: 叫號 {top.patient_id} ({top.name})，有效分 {top.effective_score:.1f}，等待 {wait} 單位"
